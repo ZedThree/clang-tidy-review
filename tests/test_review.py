@@ -386,10 +386,12 @@ def test_read_one_line():
 
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
 def test_utf8_replacement_offsets(tmp_path, newline):
-    path = tmp_path / "example.c"
-    lines = ("// ©".encode(), "/* π */ int café =".encode(), b"    1;", b"")
-    source = newline.join(lines)
-    path.write_bytes(source)
+    path = TEST_DIR / "src/test_utf8.c"
+    fixture = path.read_bytes()
+    source = fixture.replace(b"\r\n", b"\n").replace(b"\n", newline)
+    if source != fixture:
+        path = tmp_path / path.name
+        path.write_bytes(source)
     target = "café =".encode() + newline + b"    1"
     offset = source.index(target)
     replacement = {
