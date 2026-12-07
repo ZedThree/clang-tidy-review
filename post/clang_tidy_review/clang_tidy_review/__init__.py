@@ -451,7 +451,7 @@ def make_file_line_lookup(diff: list[unidiff.PatchedFile]) -> dict[str, dict[int
 
 
 def make_file_offset_lookup(filenames: list[str]) -> OffsetLookup:
-    """Create a lookup table to convert between character offset and line
+    """Create a lookup table to convert between byte offset and line
     number for the list of files in `filenames`.
 
     This is a dict of the cumulative sum of the line lengths for each file.
@@ -460,7 +460,7 @@ def make_file_offset_lookup(filenames: list[str]) -> OffsetLookup:
     lookup: OffsetLookup = {}
 
     for filename in filenames:
-        with Path(filename).open() as file:
+        with Path(filename).open("rb") as file:
             lines = file.readlines()
         # Length of each line
         line_lengths = map(len, lines)
@@ -527,12 +527,15 @@ def find_line_number_from_offset(
     return -1
 
 
+def read_line_bytes(filename: str, line_offset: int) -> bytes:
+    with Path(filename).open("rb") as file:
+        file.seek(line_offset)
+        return file.readline()
+
+
 def read_one_line(filename: str, line_offset: int) -> str:
     """Read a single line from a source file"""
-    # Could cache the files instead of opening them each time?
-    with Path(filename).open() as file:
-        file.seek(line_offset)
-        return file.readline().rstrip("\n")
+    return read_line_bytes(filename, line_offset).rstrip(b"\r\n").decode()
 
 
 def collate_replacement_sets(
@@ -610,7 +613,7 @@ def replace_one_line(
     insert_offsets: list[tuple[Optional[int], Optional[int]]] = [(0, 0)]
     # Read all the source lines into a dict so we only get one copy of
     # each line, though we might read the same line in multiple times
-    source_lines: dict[int, str] = {}
+    source_lines: dict[int, bytes] = {}
     for replacement in replacement_set:
         start = replacement["Offset"] - line_offset
         end = start + replacement["Length"]
@@ -621,24 +624,24 @@ def replace_one_line(
             replacement["LineNumber"], replacement["EndLineNumber"] + 1
         ):
             replacement_line_offset = offset_lookup[filename][replacement_line_num]
-            source_lines[replacement_line_num] = (
-                read_one_line(filename, replacement_line_offset) + "\n"
+            source_lines[replacement_line_num] = read_line_bytes(
+                filename, replacement_line_offset
             )
 
     # Replacements might cross multiple lines, so squash them all together
-    source_line = "".join(source_lines.values()).rstrip("\n")
+    source_line = b"".join(source_lines.values()).rstrip(b"\r\n")
 
     insert_offsets.append((None, None))
 
     fragments: list[str] = []
     for (_, start), (end, _) in zip(insert_offsets[:-1], insert_offsets[1:]):
-        fragments.append(source_line[start:end])
+        fragments.append(source_line[start:end].decode())
 
     new_line = ""
     for fragment, replacement in zip(fragments, replacement_set):
         new_line += fragment + replacement["ReplacementText"]
 
-    return source_line, new_line + fragments[-1]
+    return source_line.decode(), new_line + fragments[-1]
 
 
 def format_ordinary_line(source_line: str, line_offset: int) -> str:

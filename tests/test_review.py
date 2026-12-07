@@ -384,6 +384,27 @@ def test_read_one_line():
     assert line == "const std::string selective_hello(std::string name) {"
 
 
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_utf8_replacement_offsets(tmp_path, newline):
+    path = tmp_path / "example.c"
+    lines = ("// ©".encode(), "/* π */ int café =".encode(), b"    1;", b"")
+    source = newline.join(lines)
+    path.write_bytes(source)
+    target = "café =".encode() + newline + b"    1"
+    offset = source.index(target)
+    replacement = {
+        "FilePath": str(path),
+        "Offset": offset,
+        "Length": len(target),
+        "ReplacementText": "value = 2",
+    }
+    lookup = ctr.make_file_offset_lookup([str(path)])
+    line = ctr.find_line_number_from_offset(lookup, str(path), offset)
+    blocks, end = ctr.format_diff_line({"Replacements": [replacement]}, lookup, line)
+    assert (line, end) == (1, 2)
+    assert blocks == "\n```suggestion\n/* π */ int value = 2;\n```\n"
+
+
 def test_format_diff_line():
     code_blocks, end_line = ctr.format_diff_line(TEST_DIAGNOSTIC, TEST_OFFSET_LOOKUP, 4)
 
